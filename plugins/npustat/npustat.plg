@@ -1,0 +1,73 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "npustat">
+<!ENTITY author    "pjmagee">
+<!ENTITY version   "2026.08.12.1">
+<!ENTITY md5       "PAYLOAD_MD5_INJECTED_BY_CI">
+<!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
+<!ENTITY flashdir  "/boot/config/plugins/&name;">
+<!ENTITY repo      "https://github.com/pjmagee/unraid-apps">
+]>
+<PLUGIN name="&name;"
+        author="&author;"
+        version="&version;"
+        min="6.12.0"
+        icon="icon-cpu"
+        support="&repo;/issues"
+        pluginURL="&repo;/releases/latest/download/&name;.plg">
+
+<CHANGES>
+###2026.08.12.1
+- Installable from a URL. The payload is downloaded from the GitHub release
+  instead of having to be placed on flash by hand first.
+
+###2026.08.12
+- Initial release: dashboard tile for the Intel NPU (intel_vpu) showing
+  utilization, frequency and allocated memory straight from sysfs.
+</CHANGES>
+
+<!--
+  The payload. Unraid downloads this once and keeps it on flash; on every
+  subsequent boot it finds the file with a matching MD5 and skips the download,
+  so a box with no internet still boots with the plugin intact.
+
+  The URL is pinned to &version; rather than /latest/ deliberately: an install
+  must resolve to the exact payload this .plg was published with, and a
+  /latest/ URL would hand a mismatched tarball to anyone installing during a
+  release. Self-update is what the /latest/ pluginURL above is for.
+-->
+<FILE Name="&flashdir;/&name;-&version;.tgz">
+  <URL>&repo;/releases/download/&name;-&version;/&name;-&version;.tgz</URL>
+  <MD5>&md5;</MD5>
+</FILE>
+
+<!--
+  Unraid runs from RAM: everything under /usr/local/emhttp is gone after a
+  reboot. This install block runs at EVERY boot, so re-extracting the payload
+  here is what makes the plugin persist at all.
+-->
+<FILE Run="/bin/bash">
+<INLINE>
+if [ ! -f "&flashdir;/&name;-&version;.tgz" ]; then
+  echo "&name;: payload missing at &flashdir;/&name;-&version;.tgz"
+  exit 1
+fi
+
+# Drop payloads from older versions; without this every upgrade leaves another
+# copy on the flash drive forever.
+find "&flashdir;" -name '&name;-*.tgz' ! -name '&name;-&version;.tgz' -delete 2>/dev/null
+
+mkdir -p "&plugdir;"
+tar -xzf "&flashdir;/&name;-&version;.tgz" -C /
+echo "&name; &version; installed"
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+rm -rf "&plugdir;" "&flashdir;" /var/local/emhttp/&name;.state
+echo "&name; removed"
+</INLINE>
+</FILE>
+
+</PLUGIN>

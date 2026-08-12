@@ -1,0 +1,131 @@
+name: publish plugins
+
+# Builds each Unraid plugin's payload, publishes it as a GitHub release, and
+# attaches a .plg with the payload's real MD5 injected.
+#
+# The version in the .plg IS the release action. Bumping <!ENTITY version> cuts a
+# release; leaving it alone does not. That mirrors how Unraid decides an update is
+# available, so there is only one number to think about.
+#
+# If the payload changes but the version does not, this FAILS rather than silently
+# publishing content that does not match an already-released MD5 — an installed box
+# would then fail its checksum on next boot and lose the plugin.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - '.github/workflows/publish-plugins.yml'
+  pull_request:
+    paths:
+      - 'plugins/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [npustat]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: build payload
+        id: build
+        run: |
+          set -euo pipefail
+          p="${{ matrix.plugin }}"
+          plg="plugins/$p/$p.plg"
+
+          version=$(sed -n 's/.*<!ENTITY version *"\([^"]*\)".*/\1/p' "$plg" | head -1)
+          [ -n "$version" ] || { echo "::error::no <!ENTITY version> in $plg"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$p-$version"  >> "$GITHUB_OUTPUT"
+
+          # Deterministic tar: same input must give the same MD5 on every runner,
+          # otherwise a rebuild invents a checksum change out of nothing and the
+          # drift guard below fires on identical content.
+          tar --sort=name \
+              --mtime='UTC 2020-01-01' \
+              --owner=0 --group=0 --numeric-owner \
+              --format=gnu \
+              -C "plugins/$p/src" -cf - usr \
+            | gzip -n > "$p-$version.tgz"
+
+          md5=$(md5sum "$p-$version.tgz" | cut -d' ' -f1)
+          echo "md5=$md5" >> "$GITHUB_OUTPUT"
+          echo "built $p-$version.tgz  md5=$md5  $(stat -c%s "$p-$version.tgz") bytes"
+
+          # The repo's .plg carries a placeholder; the RELEASED copy carries the
+          # real checksum. That avoids the chicken-and-egg of needing the MD5 of a
+          # file that is built from the tree the .plg lives in.
+          sed "s/PAYLOAD_MD5_INJECTED_BY_CI/$md5/" "$plg" > "$p.plg"
+          grep -q "$md5" "$p.plg" || { echo "::error::MD5 injection failed"; exit 1; }
+
+      - name: does this version already exist, with different content?
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.build.outputs.tag }}"
+          p="${{ matrix.plugin }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "no release $tag yet — will create it"
+            exit 0
+          fi
+          echo "release $tag exists; comparing published payload"
+          gh release download "$tag" -p "$p-*.tgz" -D /tmp/published --clobber
+          published=$(md5sum /tmp/published/*.tgz | cut -d' ' -f1)
+          if [ "$published" = "${{ steps.build.outputs.md5 }}" ]; then
+            echo "identical — nothing to publish"
+          else
+            echo "::error::plugins/$p/src has changed but <!ENTITY version> is still" \
+                 "${{ steps.build.outputs.version }}. Published md5=$published," \
+                 "built md5=${{ steps.build.outputs.md5 }}. Bump the version in $p.plg:" \
+                 "republishing under the same tag would break the checksum on every" \
+                 "box that already installed it."
+            exit 1
+          fi
+
+      - name: publish release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          p="${{ matrix.plugin }}"
+          tag="${{ steps.build.outputs.tag }}"
+          version="${{ steps.build.outputs.version }}"
+          md5="${{ steps.build.outputs.md5 }}"
+          repo="${{ github.repository }}"
+
+          # Written to a file rather than inlined: release notes are markdown with
+          # fenced blocks, and a line starting at column 0 inside a YAML block
+          # scalar ends the block. Every line here stays indented.
+          {
+            printf 'Install on Unraid: **Plugins -> Install Plugin**, paste\n\n'
+            printf '```\n'
+            printf 'https://github.com/%s/releases/latest/download/%s.plg\n' "$repo" "$p"
+            printf '```\n\n'
+            printf 'Payload MD5 `%s`.\n\n' "$md5"
+            printf 'See [plugins/%s](https://github.com/%s/tree/main/plugins/%s).\n' "$p" "$repo" "$p"
+          } > notes.md
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release exists and content matches — refreshing assets only"
+            gh release upload "$tag" "$p-$version.tgz" "$p.plg" --clobber
+          else
+            gh release create "$tag" "$p-$version.tgz" "$p.plg" \
+              --title "$p $version" --notes-file notes.md
+          fi
+          echo "https://github.com/$repo/releases/latest/download/$p.plg"

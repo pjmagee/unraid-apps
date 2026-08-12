@@ -1,0 +1,74 @@
+Menu="Dashboard:0"
+Icon="icon-cpu"
+Cond="count(glob('/sys/class/accel/accel*/device/npu_busy_time_us') ?: []) > 0"
+---
+<?php
+/*
+  npustat - Intel NPU (intel_vpu) dashboard tile.
+
+  Everything rendered here comes from the kernel's ivpu sysfs interface:
+    /sys/class/accel/accelN/device/npu_busy_time_us        (cumulative, µs)
+    /sys/class/accel/accelN/device/npu_current_frequency_mhz
+    /sys/class/accel/accelN/device/npu_max_frequency_mhz
+    /sys/class/accel/accelN/device/npu_memory_utilization  (bytes)
+
+  Utilization is a busy-time delta computed per poll by npustatus.php.
+  Tile registration follows dynamix's DashboardCustomTileExample.page-.
+
+  The empty tile-header-right-controls span is load-bearing: dynamix's
+  addProperties() (DashStats.page) injects the collapse chevron into
+  "td:first .tile-header-right .tile-header-right-controls" — no container,
+  no collapse. Hide-state persistence is automatic (sort attr = title md5).
+*/
+$npustat_dev = null;
+foreach (glob('/sys/class/accel/accel*/device') ?: [] as $d) {
+    if (file_exists("$d/npu_busy_time_us")) { $npustat_dev = $d; break; }
+}
+
+$npustat_name = 'Intel NPU';
+$npustat_maxfreq = '?';
+if ($npustat_dev !== null) {
+    $npustat_maxfreq = trim(@file_get_contents("$npustat_dev/npu_max_frequency_mhz")) ?: '?';
+    // e.g. "0000:00:0b.0 Processing accelerators: Intel Corporation Arrow Lake NPU (rev 01)"
+    $pciaddr = basename(realpath($npustat_dev));
+    $lspci = trim(shell_exec('lspci -s ' . escapeshellarg($pciaddr) . ' 2>/dev/null') ?? '');
+    if ($lspci && preg_match('/^[0-9a-f:.]+ [^:]+: (.+?)( \(rev [^)]+\))?$/i', $lspci, $m)) {
+        $npustat_name = $m[1];
+    }
+}
+
+$mytiles['npustat']['column2'] =
+<<<EOT
+<tbody title="_(NPU Statistics)_">
+<tr>
+    <td>
+        <span class='tile-header'>
+        <span class='tile-header-left'>
+            <i class='icon-cpu f32'></i>
+            <div class='section'>_(NPU)_<br>
+                <i class='ups fa fa-line-chart'></i><span>&nbsp;Load: <span class='npu-util'></span></span>
+                <span>&nbsp;Frequency: <span class='npu-freq'></span></span>
+            </div>
+        </span>
+        <span class='tile-header-right'>
+            <span class='tile-header-right-controls'></span>
+        </span>
+        </span>
+    </td>
+</tr>
+<tr class="header"><td><span class="w18">_(Vendor)_</span><span class="w18">_(Driver)_</span><span class="w44">_(Device)_</span></td></tr>
+<tr class="updated"><td><span><span class='w18'>Intel</span><span class='w18'>intel_vpu</span></span>&nbsp;<span class='w44'>$npustat_name</span></td></tr>
+<tr><td colspan='2'><span class='w36'><i class='ups fa fa-fw fa-line-chart'></i>_(NPU Load)_</span><span class='w44'><span class='npu-util load'>0%</span><div class='usage-disk sys'><span id='npu-utilbar'></span><span></span></div></span></td></tr>
+<tr><td colspan='2'><span class='w36'><i class='ups fa fa-fw fa-clock-o'></i>_(Frequency (Max $npustat_maxfreq MHz))_</span><span class='w44'><span class='npu-freq load'>0 MHz</span><div class='usage-disk sys'><span id='npu-freqbar'></span><span></span></div></span></td></tr>
+<tr><td colspan='2'><span class='w36'><i class='ups fa fa-fw icon-ram'></i>_(Memory Allocated)_</span><span class='w44'><span class='npu-mem load'></span></span></td></tr>
+<tr><td><span></span></td></tr>
+</tbody>
+EOT;
+?>
+<script type="text/javascript" src="/plugins/npustat/scripts/npustat.js"></script>
+<script type="text/javascript">
+$(function() {
+    npustat_poll();
+    setInterval(npustat_poll, 2000);
+});
+</script>

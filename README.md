@@ -26,6 +26,18 @@ rather than at the moment you urgently need a rebuild.
 **Pin to a digest or a version tag in production**, not `latest`. Every build also
 publishes `sha-<commit>`.
 
+## Plugins
+
+| Plugin | What it does |
+|---|---|
+| [`npustat`](plugins/npustat/) | Dashboard tile for an **Intel NPU** — utilization, frequency, allocated memory. Unraid's stock GPU panel cannot see it: an NPU is an `accel` device, not a DRM one. |
+
+Unraid → **Plugins** → **Install Plugin**:
+
+```
+https://github.com/pjmagee/unraid-apps/releases/latest/download/npustat.plg
+```
+
 ## Unraid templates
 
 [`templates/`](templates/) holds Community Applications templates for the above. To use
