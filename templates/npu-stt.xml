@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>npu-stt</Name>
+  <Repository>ghcr.io/pjmagee/npu-stt:latest</Repository>
+  <Registry>https://github.com/pjmagee/unraid-apps/pkgs/container/npu-stt</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/pjmagee/unraid-apps/issues</Support>
+  <Project>https://github.com/pjmagee/unraid-apps/tree/main/containers/npu-stt</Project>
+  <Overview>
+    OpenAI-compatible Whisper speech-to-text running on an Intel NPU via OpenVINO GenAI.
+    No PyTorch, no CUDA, no GPU.&#13;
+    &#13;
+    Measured on a Core Ultra 9 285K: the NPU and the CPU both transcribe at 6.7x realtime,
+    but the NPU draws +11 W over idle against the CPU's +114 W. Same transcript, a tenth
+    of the energy, and your GPU stays free.&#13;
+    &#13;
+    Requires a kernel with the intel_vpu driver bound and /dev/accel/accel0 present.
+    That device node is normally root-owned mode 0600, so this container runs as root;
+    it does NOT need privileged mode.&#13;
+    &#13;
+    First start downloads the model (~1.5 GB) and compiles it for the NPU, which takes
+    about 70 seconds. Map the models path to persistent storage or it re-downloads on
+    every start.&#13;
+    &#13;
+    NOTE: OpenVINO GenAI does not report per-segment no_speech_prob. If you are replacing
+    a faster-whisper backend and something downstream filters hallucinated segments on
+    that field, the filter becomes a no-op. See the project README.
+  </Overview>
+  <Category>Productivity: Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:8101]/health</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/pjmagee/unraid-apps/main/templates/npu-stt.xml</TemplateURL>
+  <Icon>https://github.com/openvinotoolkit.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+
+  <Config Name="WebUI Port" Target="8101" Default="8101" Mode="tcp"
+          Description="HTTP API port. POST /v1/audio/transcriptions, GET /health, GET /v1/models."
+          Type="Port" Display="always" Required="true" Mask="false">8101</Config>
+
+  <Config Name="NPU device" Target="/dev/accel/accel0" Default="/dev/accel/accel0" Mode=""
+          Description="The Intel NPU. If this path does not exist, the intel_vpu driver is not bound and the container will fall back to CPU."
+          Type="Device" Display="always" Required="true" Mask="false">/dev/accel/accel0</Config>
+
+  <Config Name="Model cache" Target="/models" Default="/mnt/user/appdata/npu-stt/models" Mode="rw"
+          Description="Persistent model storage. Without this the ~1.5 GB model is downloaded again on every start."
+          Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/npu-stt/models</Config>
+
+  <Config Name="Model" Target="MODEL_ID" Default="OpenVINO/distil-whisper-large-v3-int8-ov" Mode=""
+          Description="Any OpenVINO IR Whisper from the HuggingFace OpenVINO org. distil-whisper-large-v3-int8 is the accuracy choice (~1.4 s per clip); whisper-small-int8 is ~0.5 s; whisper-base-int8 is ~0.2 s."
+          Type="Variable" Display="always" Required="true" Mask="false">OpenVINO/distil-whisper-large-v3-int8-ov</Config>
+
+  <Config Name="Device" Target="DEVICE" Default="NPU" Mode=""
+          Description="NPU, CPU or GPU. Set to CPU to A/B the power difference for yourself."
+          Type="Variable" Display="always" Required="true" Mask="false">NPU</Config>
+
+  <Config Name="Level-zero driver path" Target="ZE_ENABLE_ALT_DRIVERS" Default="/usr/lib/x86_64-linux-gnu/libze_intel_npu.so.1" Mode=""
+          Description="DO NOT BLANK THIS. The level-zero loader does not auto-discover the NPU driver: without it OpenVINO reports only ['CPU'] even when the driver, firmware and device node are all present and correct, with no error explaining why."
+          Type="Variable" Display="advanced" Required="true" Mask="false">/usr/lib/x86_64-linux-gnu/libze_intel_npu.so.1</Config>
+
+  <Config Name="OTLP endpoint" Target="OTEL_EXPORTER_OTLP_ENDPOINT" Default="" Mode=""
+          Description="Optional. Your OpenTelemetry collector's BASE url, e.g. http://172.17.0.1:4318 - the SDK appends /v1/traces itself, so do not include a path. Also set the two exporter variables below to 'otlp'."
+          Type="Variable" Display="advanced" Required="false" Mask="false"/>
+
+  <Config Name="OTLP traces exporter" Target="OTEL_TRACES_EXPORTER" Default="none" Mode=""
+          Description="Set to otlp to enable tracing. Left as none so the image never retries against an endpoint you have not configured."
+          Type="Variable" Display="advanced" Required="false" Mask="false">none</Config>
+
+  <Config Name="OTLP metrics exporter" Target="OTEL_METRICS_EXPORTER" Default="none" Mode=""
+          Description="Set to otlp to enable metrics."
+          Type="Variable" Display="advanced" Required="false" Mask="false">none</Config>
+</Container>

@@ -1,0 +1,111 @@
+name: publish containers
+
+# Builds and publishes every container in containers/ to GHCR.
+#
+# The point of this workflow is that the target host stops needing a build
+# toolchain. npu-stt in particular pulls a ~200 MB Intel NPU driver tarball and
+# runs apt + pip; doing that on a NAS on every deploy is slow and puts a compiler
+# on a box that should just be running services.
+#
+# It also means the pinned driver URL gets exercised on a schedule instead of
+# being masked by an image that already exists locally. When
+# linux-npu-driver/releases/download/v1.35.0/... eventually 404s, this tells us.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'containers/**'
+      - '.github/workflows/publish-containers.yml'
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'containers/**'
+  workflow_dispatch:
+  schedule:
+    # Weekly, to catch upstream base-image CVEs and dead pinned URLs while there
+    # is still time to react, rather than at the moment a rebuild is urgent.
+    - cron: '17 5 * * 1'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # amd64 only: the whole point is an Intel NPU, which is x86.
+          - name: npu-stt
+            platforms: linux/amd64
+          # The BLE scanner is pure stdlib over an HCI socket, so arm64 is free
+          # and a Raspberry Pi is a very plausible host for a sensor bridge.
+          - name: thermopro-ble
+            platforms: linux/amd64,linux/arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tests run BEFORE the push, not after, so a broken decode never reaches
+      # anyone as :latest. thermopro-ble's suite needs no dependencies at all —
+      # but it does need Linux: app.py imports fcntl, so this cannot be run on a
+      # developer's Windows machine and CI is the only place it executes.
+      #
+      # Invoked as a script rather than `python -m unittest <file.py>`, which is
+      # not reliably supported and can silently collect zero tests.
+      - name: test
+        run: |
+          t="containers/${{ matrix.name }}/test_decode.py"
+          if [ -f "$t" ]; then
+            cd "containers/${{ matrix.name }}" && python3 test_decode.py -v
+          else
+            echo "no test suite for ${{ matrix.name }} — skipping"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+        if: contains(matrix.platforms, 'arm64')
+      - uses: docker/setup-buildx-action@v3
+
+      - name: log in to ghcr
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=${{ matrix.name }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+
+      - name: build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: containers/${{ matrix.name }}
+          platforms: ${{ matrix.platforms }}
+          # A pull request builds but never publishes — otherwise anyone opening
+          # one against this repo could overwrite :latest.
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

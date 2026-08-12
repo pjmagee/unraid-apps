@@ -1,0 +1,82 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>thermopro-ble</Name>
+  <Repository>ghcr.io/pjmagee/thermopro-ble:latest</Repository>
+  <Registry>https://github.com/pjmagee/unraid-apps/pkgs/container/thermopro-ble</Registry>
+  <!-- Host networking is REQUIRED, not a preference. AF_BLUETOOTH sockets are scoped to
+       the network namespace, so hci* devices do not exist inside a bridge network. No
+       published port or added capability substitutes for this. -->
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/pjmagee/unraid-apps/issues</Support>
+  <Project>https://github.com/pjmagee/unraid-apps/tree/main/containers/thermopro-ble</Project>
+  <Overview>
+    Reads ThermoPro TP357 / TP358 / TP359 temperature and humidity sensors over Bluetooth
+    LE and serves them as JSON and Prometheus metrics.&#13;
+    &#13;
+    GET :8102/sensors  - latest reading per sensor&#13;
+    GET :8102/discover - every BLE device heard, use this to find your sensor MACs&#13;
+    GET :8102/metrics  - Prometheus&#13;
+    GET :8102/healthz  - scanning true/false, adapter errors&#13;
+    &#13;
+    Unraid has no BlueZ userspace - no bluetoothd, no bluetoothctl, no hciconfig - so the
+    usual bleak-based approach cannot work here. This drives the controller directly over
+    an HCI user channel in about 120 lines of standard library and installs no Python
+    packages at all.&#13;
+    &#13;
+    IMPORTANT: whichever adapter it selects is seized EXCLUSIVELY and nothing else on the
+    host can use it. Give it a dedicated USB dongle rather than your only adapter.&#13;
+    &#13;
+    Set HCI USB ID rather than the hciN index. A controller tx timeout makes the kernel
+    reset the USB device and re-add it at the NEXT index, and the numbering only ever
+    climbs - so a pinned index fails ENODEV forever and cannot self-heal.&#13;
+    &#13;
+    Realtek RTL8761B dongles (e.g. TP-Link UB500, 2357:0604) work out of the box.
+    Broadcom dongles need brcm firmware that Unraid does not ship, whatever the product
+    listing claims about Linux support.
+  </Overview>
+  <Category>HomeAutomation: Tools:Utilities</Category>
+  <WebUI>http://[IP]:8102/sensors</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/pjmagee/unraid-apps/main/templates/thermopro-ble.xml</TemplateURL>
+  <Icon>https://github.com/Bluetooth-Devices.png</Icon>
+  <!-- NET_ADMIN + NET_RAW are the complete privilege requirement. This does NOT need
+       privileged mode and does NOT need /var/run/dbus mounted: it never talks to
+       bluetoothd, and on Unraid there is no bluetoothd to talk to. -->
+  <ExtraParams>--cap-add=NET_ADMIN --cap-add=NET_RAW</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>A Bluetooth LE adapter. The onboard controller on many motherboards is unusable in practice because the M.2 card's antennas are not connected - check /discover and rssi_dbm before blaming this container.</Requires>
+
+  <Config Name="Port" Target="PORT" Default="8102" Mode=""
+          Description="Real host port, not a mapping - this container uses host networking."
+          Type="Variable" Display="always" Required="true" Mask="false">8102</Config>
+
+  <Config Name="Adapter USB ID" Target="HCI_USB_ID" Default="" Mode=""
+          Description="vendor:product of the Bluetooth adapter to seize, e.g. 2357:0604 for a TP-Link UB500. STRONGLY PREFERRED over the hciN index: it is re-resolved on every scan attempt, so a kernel USB reset that renumbers hci1 to hci2 recovers by itself. Find yours with lsusb. Leave blank to fall back to the index below."
+          Type="Variable" Display="always" Required="false" Mask="false"/>
+
+  <Config Name="Adapter index (fallback)" Target="HCI_DEV" Default="0" Mode=""
+          Description="hciN index, used only when Adapter USB ID is blank. Fragile - see the description above."
+          Type="Variable" Display="always" Required="false" Mask="false">0</Config>
+
+  <Config Name="Sensor labels" Target="TP_LABELS" Default="" Mode=""
+          Description="Comma separated MAC=Room, e.g. C4:7E:0D:A6:8C:F9=Office,C5:E6:E7:DD:A5:AE=Lounge. Get the MACs from /discover once it is running."
+          Type="Variable" Display="always" Required="false" Mask="false"/>
+
+  <Config Name="Stale after (seconds)" Target="STALE_AFTER" Default="900" Mode=""
+          Description="Readings older than this are flagged stale:true. They are still served - these sensors are broadcast-only, so a gap means no signal rather than a fault."
+          Type="Variable" Display="advanced" Required="false" Mask="false">900</Config>
+
+  <Config Name="Scan type" Target="SCAN_TYPE" Default="1" Mode=""
+          Description="1 = active scanning, which is required. These sensors put their name in the SCAN_RSP, and readings arrive in a separate advertisement from the name - under passive scanning you may never learn the name and will see zero sensors while clearly receiving data."
+          Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+
+  <Config Name="Force decode MACs" Target="TP_FORCE_MACS" Default="" Mode=""
+          Description="Comma separated MACs to decode as TP3x even when no name has been captured for them. Last resort when a scan response never arrives."
+          Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

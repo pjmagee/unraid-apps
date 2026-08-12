@@ -1,0 +1,29 @@
+# Whisper on the Arrow Lake NPU via OpenVINO GenAI.
+# Deliberately no PyTorch: uses a pre-converted OpenVINO model to keep the image small.
+FROM ubuntu:24.04
+
+ARG NPU_TARBALL=https://github.com/intel/linux-npu-driver/releases/download/v1.35.0/linux-npu-driver-v1.35.0.20260722-29947505341-ubuntu2404.tar.gz
+
+ENV DEBIAN_FRONTEND=noninteractive
+# The level-zero loader does not auto-discover the NPU driver; point it explicitly.
+ENV ZE_ENABLE_ALT_DRIVERS=/usr/lib/x86_64-linux-gnu/libze_intel_npu.so.1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl python3 python3-pip libtbb12 \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /tmp/npu && cd /tmp/npu \
+ && curl -fsSL "${NPU_TARBALL}" -o npu.tar.gz \
+ && tar -xf npu.tar.gz \
+ && (dpkg -i ./*.deb || (apt-get update && apt-get install -y -f --no-install-recommends)) \
+ && rm -rf /tmp/npu /var/lib/apt/lists/*
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libze1 \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --no-cache-dir --break-system-packages openvino-genai huggingface_hub
+
+COPY whisper_bench.py /whisper_bench.py
+ENTRYPOINT ["python3", "/whisper_bench.py"]
