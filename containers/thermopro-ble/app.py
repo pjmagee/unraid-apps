@@ -373,12 +373,17 @@ def scan_session() -> None:
 
         last_prune = time.time()
         while True:
+            # Prune on the clock, not on idle. This used to run only on a recv
+            # timeout, but an active scan in a busy RF neighbourhood delivers
+            # ~150 reports/s, so recv never idles for a full second and prune
+            # never ran. Phones rotate random MACs every ~15 min, so `devices`
+            # grew without bound: 549,628 entries / ~280 MB RSS after 20 days.
+            if time.time() - last_prune > 300:
+                STORE.prune()
+                last_prune = time.time()
             try:
                 buf = ctrl.sock.recv(4096)
             except socket.timeout:
-                if time.time() - last_prune > 300:
-                    STORE.prune()
-                    last_prune = time.time()
                 continue
             # 0x04 HCI event, 0x3E LE Meta, subevent 0x02 Advertising Report
             if len(buf) < 5 or buf[0] != 0x04 or buf[1] != 0x3E or buf[3] != 0x02:
